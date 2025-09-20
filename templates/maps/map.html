@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <title>Mapa — Sena CBA</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <!-- Leaflet CSS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <style>
+    #map { height: 85vh; width: 100%; }
+    .controls { padding: 8px; background: #f7f7f7; }
+  </style>
+</head>
+<body>
+  <div class="controls">
+    <input id="searchBox" placeholder="Buscar dirección o lugar..." size="40" />
+    <button id="searchBtn">Buscar</button>
+    <button id="gotoBtn">Ir al destino</button>
+    <span id="status"></span>
+  </div>
+  <div id="map"></div>
+
+  <!-- Leaflet JS -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <script>
+    const SENA_LAT = 4.6929141;
+    const SENA_LNG = -74.2162249;  
+
+    const map = L.map('map').setView([SENA_LAT, SENA_LNG], 17);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 30, attribution: '&copy; OpenStreetMap contributors'
+    }).addTo(map);
+
+    let userMarker = null;
+    let destMarker = null;
+    let routeLayer = null;
+    let destCoords = null;
+
+    const statusEl = document.getElementById('status');
+
+    // ---- seguir ubicación en tiempo real ----
+    if ('geolocation' in navigator) {
+      navigator.geolocation.watchPosition(async (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+
+        statusEl.textContent = `Ubicación: ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+
+        if (!userMarker) {
+          userMarker = L.marker([lat, lng], {color: 'blue'}).addTo(map).bindPopup('Tú');
+        } else {
+          userMarker.setLatLng([lat, lng]);
+        }
+      }, (err) => {
+        statusEl.textContent = 'Error geolocation: ' + err.message;
+      }, { enableHighAccuracy: true, maximumAge: 10000 });
+    }
+
+    // ---- función para trazar ruta ----
+    // ---- función para trazar ruta con OSRM ----
+    async function drawRoute(fromLat, fromLng, toLat, toLng) {
+      const url = `https://router.project-osrm.org/route/v1/driving/${fromLng},${fromLat};${toLng},${toLat}?overview=full&geometries=geojson`;
+      
+      const resp = await fetch(url);
+      const data = await resp.json();
+
+      if (data.code !== "Ok") {
+        alert("No se pudo calcular la ruta");
+        return;
+      }
+
+      const route = data.routes[0].geometry;
+      const distance = (data.routes[0].distance / 1000).toFixed(2); // km
+      const duration = Math.round(data.routes[0].duration / 60); // min
+
+      if (window.routeLayer) {
+        map.removeLayer(window.routeLayer);
+      }
+
+      window.routeLayer = L.geoJSON(route, {
+        style: { color: "red", weight: 5 }
+      }).addTo(map);
+
+      map.fitBounds(window.routeLayer.getBounds(), { padding: [50, 50] });
+
+      // Mostrar distancia y tiempo
+      routeInfoEl.textContent = `Distancia: ${distance} km — Tiempo estimado: ${duration} min`;
+    }
+
+
+    // ---- buscar dirección con Nominatim ----
+    async function geocode(query) {
+      const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}`;
+      const resp = await fetch(url, {
+        headers: { "User-Agent": "MiProyectoDjango/1.0" }
+      });
+      const results = await resp.json();
+      if (results.length === 0) {
+        alert("No se encontró el lugar");
+        return null;
+      }
+      const best = results[0];
+      return { lat: parseFloat(best.lat), lng: parseFloat(best.lon), display_name: best.display_name };
+    }
+
+    document.getElementById('searchBtn').addEventListener('click', async () => {
+      const query = document.getElementById('searchBox').value;
+      if (!query) return;
+      const place = await geocode(query);
+      if (!place) return;
+
+      if (destMarker) map.removeLayer(destMarker);
+      destCoords = [place.lat, place.lng];
+      destMarker = L.marker(destCoords, {color: 'green'}).addTo(map).bindPopup(place.display_name).openPopup();
+      map.setView(destCoords, 15);
+    });
+
+    document.getElementById('gotoBtn').addEventListener('click', async () => {
+      if (!destCoords) {
+        alert("Primero busca y selecciona un destino");
+        return;
+      }
+
+      let fromLat = SENA_LAT, fromLng = SENA_LNG;
+      if (userMarker) {
+        const p = userMarker.getLatLng();
+        fromLat = p.lat; fromLng = p.lng;
+      }
+      drawRoute(fromLat, fromLng, destCoords[0], destCoords[1]);
+    });
+
+    // ---- agregar polígono de zona ----
+    const zonaCoords = [
+      [4.696285, -74.217150],
+      [4.692722, -74.221821],
+      [4.688678, -74.218051],
+      [4.692324, -74.214550],
+      [4.696692, -74.212033]
+    ];
+
+    const zona = L.polygon(zonaCoords, {
+      color: 'blue',
+      fillColor: 'lightblue',
+      fillOpacity: 0.4
+    }).addTo(map);
+
+    zona.bindPopup("Centro de Biotecnologia Agropecuaria Sena ");
+
+    // Puntos de interés en el Sena
+    const puntos = [
+      { nombre: " CBA Administracion", lat: 4.695753, lng: -74.215855 },
+      { nombre: " CBA Auditorio", lat: 4.695316, lng: -74.216070 }, 
+      { nombre: " CBA Gastronomia y Cafeteria", lat: 4.695594, lng: -74.216431}, 
+      { nombre: " CBA Comedor", lat: 4.695391, lng: -74.216613 },
+      { nombre: " CBA Sala Instructores", lat: 4.695173, lng: -74.216875 },
+      { nombre: " CBA Sofia Plus y Biblioteca", lat: 4.695629, lng: -74.217025 },
+      { nombre: " CBA Cancha de micro", lat: 4.695098, lng: -74.215442 },
+      { nombre: " CBA Maquinaria Agricola", lat: 4.694539, lng: -74.214936 },
+      { nombre: " CBA Cerveceria", lat: 4.693959, lng: -74.217998 },
+      { nombre: " CBA Electricidad", lat: 4.693597, lng: -74.218539 }
+    ];
+
+    // Crear marcadores en el mapa
+    // Diseño de los marcadores
+    const redIcon = L.icon({
+      iconUrl: "https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-red.png",
+      shadowUrl: "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-shadow.png",
+      iconSize: [25, 41],
+      iconAnchor: [12, 41],
+      popupAnchor: [1, -34],
+      shadowSize: [41, 41]
+    });
+    puntos.forEach(p => {
+      L.marker([p.lat, p.lng], { icon: redIcon })
+        .addTo(map)
+        .bindPopup(p.nombre);
+    });
+
+    const bloques = [
+      { nombre: "CBA Bloque A ", lat: 4.695134, lng: -74.216396 },
+      { nombre: "CBA Bloque B", lat: 4.695013, lng: -74.216540 },
+      { nombre: "CBA Bloque C", lat: 4.694757, lng: -74.216720 },
+      { nombre: "CBA Bloque D", lat: 4.695206, lng: -74.217199 },
+      { nombre: "CBA Bloque Cunicultura", lat: 4.693664, lng: -74.218919 },
+      { nombre: "CBA Bloque I", lat: 4.693242, lng: -74.219064 },
+      { nombre: "CBA Bloque Caprinos", lat: 4.693258, lng: -74.220471 },
+      { nombre: "CBA Bloque Porsicultura", lat: 4.692939, lng: -74.220107 },
+      { nombre: "CBA Bloque H Ganaderia", lat: 4.691532, lng: -74.219067 },
+      { nombre: "CBA Bloque G", lat: 4.694306, lng: -74.214459 },
+    ];
+
+    const yellowIcon = L.icon({
+      iconUrl: "https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-yellow.png",
+      shadowUrl: "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-shadow.png",
+      iconSize: [25, 41],
+      iconAnchor: [12, 41],
+      popupAnchor: [1, -34],
+      shadowSize: [41, 41]
+    });
+    bloques.forEach(p => {
+      L.marker([p.lat, p.lng], { icon: yellowIcon })
+        .addTo(map)
+        .bindPopup(p.nombre);
+    });
+
+
+    const internado = [
+      { nombre : "CBA Internado 1", lat: 4.694902, lng: -74.217449 },
+      { nombre : "CBA Internado 2", lat: 4.694672, lng: -74.217108 },
+    ];
+
+    const greenIcon = L.icon({
+      iconUrl: "https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-green.png",
+      shadowUrl: "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-shadow.png",
+      iconSize: [25, 41],
+      iconAnchor: [12, 41],
+      popupAnchor: [1, -34],
+      shadowSize: [41, 41]
+    });
+    internado.forEach(p => {
+      L.marker([p.lat, p.lng], { icon: greenIcon })
+        .addTo(map)
+        .bindPopup(p.nombre);
+    });
+
+    // ---- función para trazar ruta con OSRM ----
+  async function drawRoute(fromLat, fromLng, toLat, toLng) {
+    const url = `https://router.project-osrm.org/route/v1/driving/${fromLng},${fromLat};${toLng},${toLat}?overview=full&geometries=geojson`;
+    
+    const resp = await fetch(url);
+    const data = await resp.json();
+
+    if (data.code !== "Ok") {
+      alert("No se pudo calcular la ruta");
+      return;
+    }
+
+    const route = data.routes[0].geometry;
+
+    // Si ya hay una ruta, eliminarla antes de dibujar la nueva
+    if (window.routeLayer) {
+      map.removeLayer(window.routeLayer);
+    }
+
+    // Dibujar la ruta en rojo
+    window.routeLayer = L.geoJSON(route, {
+      style: {
+        color: "red",
+        weight: 5
+      }
+    }).addTo(map);
+
+    // Ajustar vista al área de la ruta
+    map.fitBounds(window.routeLayer.getBounds(), { padding: [50, 50] });
+  }
+
+  </script>
+</body>
+</html>
